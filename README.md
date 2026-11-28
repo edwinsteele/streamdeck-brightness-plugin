@@ -45,7 +45,7 @@ Brightness is also refreshed automatically when the Mac wakes from sleep.
    Brightness" action onto up to 4 dials on your Stream Deck+ profile.
 
 4. For each dial, open its property inspector and pick the monitor it should control from the
-   **Display** dropdown. The names offered (`P27u-20`, `Studio Display`, `Built-in`) must match
+   **Display** dropdown. The names offered (`P27u-20`, `Studio Display`, `DELL U2720Q`, `Built-in`) must match
    what Lunar calls that display — check with:
 
    ```sh
