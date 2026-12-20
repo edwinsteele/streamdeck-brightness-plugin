@@ -1,0 +1,28 @@
+name: CI
+
+# oikonomos only merges a Dependabot PR once the `build` check passes on it, so this
+# runs on every pull request with no path filter.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - run: npx streamdeck validate com.esteele.monitorbrightness.sdPlugin
