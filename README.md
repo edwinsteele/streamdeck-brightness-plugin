@@ -9,7 +9,10 @@ A Stream Deck+ plugin that puts per-monitor brightness control on the 4 rotary d
   beforehand.
 - **Touch strip** — shows the monitor name, current brightness, and a level bar.
 
-Brightness is also refreshed automatically when the Mac wakes from sleep.
+When the Mac is unlocked or wakes, every monitor with a visible dial is set to 30%. Lunar can
+otherwise bring the Studio Display back at 0%, because it samples the brightness before the backlight
+is up and then re-applies that sample for several seconds. The plugin repeats its own write for about
+20 seconds to outlast that, and stops as soon as you turn or press the dial.
 
 ## Requirements
 
@@ -60,6 +63,7 @@ Brightness is also refreshed automatically when the Mac wakes from sleep.
 - `LUNAR_BIN` in `src/actions/monitor-brightness-dial.ts` is hardcoded to
   `/Users/esteele/.local/bin/lunar`. If Lunar's CLI is installed elsewhere on your machine, update
   that constant and rebuild.
+- The brightness set on unlock is `UNLOCK_BRIGHTNESS` in the same file.
 - The dropdown's monitor list in `com.esteele.monitorbrightness.sdPlugin/ui/dial.html` is a static
   list, since it's expected to change rarely. Update it if your set of monitors changes.
 

@@ -12,8 +12,19 @@ const STEP = 10;
 /** Lunar's own CLI: used both to read brightness and to apply exact (rounded) values. */
 const LUNAR_BIN = "/Users/esteele/.local/bin/lunar";
 
-/** How long to wait before retrying a brightness read that failed right after waking from sleep. */
-const WAKE_RETRY_DELAY_MS = 3000;
+/** Brightness every display is set to when the Mac is unlocked or wakes, in percent. */
+const UNLOCK_BRIGHTNESS = 30;
+
+/**
+ * Waits before each write of UNLOCK_BRIGHTNESS. Lunar samples each display as it wakes, which can
+ * read as 0 while the Studio Display's backlight is still coming up, and then re-applies that
+ * sample repeatedly until about 17s after the wake event. A single write could be overwritten, or
+ * fail because DDC isn't ready yet, so repeat it until after Lunar has finished.
+ */
+const UNLOCK_WRITE_DELAYS_MS = [0, 5000, 15000];
+
+/** How long to leave the last unlock write to land before reading the brightness back. */
+const UNLOCK_VERIFY_DELAY_MS = 2000;
 
 type DialSettings = {
 	/** Fuzzy display name, matched the same way lunar-brightness.sh matches it. */
@@ -47,6 +58,7 @@ function delay(ms: number): Promise<void> {
  * - Rotating the dial adjusts that monitor's brightness in 10% steps.
  * - Pressing the dial blacks the monitor out (0%); pressing again restores the brightness it had
  *   beforehand.
+ * - Unlocking or waking the Mac sets the monitor to UNLOCK_BRIGHTNESS.
  * - The touch strip above the dial shows the monitor name, current brightness (rounded to the
  *   nearest 10%), and a level bar.
  *
@@ -64,21 +76,23 @@ export class MonitorBrightnessDial extends SingletonAction<DialSettings> {
 	/** Per-display hardware write queue, so writes apply in order without blocking the UI on them. */
 	private readonly writeState = new Map<string, WriteState>();
 
+	/** Current unlock run per display. Replaced by a newer unlock, removed when the dial is used. */
+	private readonly unlockRuns = new Map<string, symbol>();
+
 	/** In-flight `lunar refresh-displays` call, if any, shared so concurrent failures don't each trigger their own. */
 	private refreshingDisplays: Promise<void> | undefined;
 
 	constructor() {
 		super();
 
-		// The Stream Deck app doesn't re-fire onWillAppear when the Mac wakes from sleep, so a
-		// dial's touch-strip readout would otherwise keep showing whatever it last displayed
-		// before sleeping. Refresh every visible instance from Lunar once the system wakes.
+		// Despite its name, this also fires about 3s after the screen is unlocked, even if only the
+		// displays slept. onWillAppear doesn't re-fire then, so this is the only cue to reset.
 		streamDeck.system.onSystemDidWakeUp(() => {
 			for (const instance of this.actions) {
 				if (!instance.isDial()) continue;
 
 				void instance.getSettings().then(({ displayName }) => {
-					if (displayName) void this.refreshAfterWake(instance, displayName);
+					if (displayName) void this.applyUnlockBrightness(instance, displayName);
 				});
 			}
 		});
@@ -104,6 +118,7 @@ export class MonitorBrightnessDial extends SingletonAction<DialSettings> {
 
 		const { displayName } = ev.payload.settings;
 		if (!displayName) return;
+		this.unlockRuns.delete(displayName);
 
 		const state = this.getRotateState(action.id);
 		state.pendingTicks += ev.payload.ticks;
@@ -118,6 +133,7 @@ export class MonitorBrightnessDial extends SingletonAction<DialSettings> {
 
 		const { displayName, previousBrightness } = ev.payload.settings;
 		if (!displayName) return;
+		this.unlockRuns.delete(displayName);
 
 		// Avoid racing a press against an in-flight rotation on the same dial.
 		const state = this.getRotateState(action.id);
@@ -179,21 +195,38 @@ export class MonitorBrightnessDial extends SingletonAction<DialSettings> {
 		}
 	}
 
-	private async refreshAfterWake(action: DialAction<DialSettings>, displayName: string): Promise<void> {
-		let raw = await this.queryBrightness(displayName);
-		if (raw === undefined) {
-			// DDC often isn't ready the instant displays wake; give it one retry.
-			await delay(WAKE_RETRY_DELAY_MS);
-			raw = await this.queryBrightness(displayName);
+	/** Sets a display to UNLOCK_BRIGHTNESS and keeps it there while Lunar settles, unless the dial is used. */
+	private async applyUnlockBrightness(action: DialAction<DialSettings>, displayName: string): Promise<void> {
+		const run = Symbol(displayName);
+		this.unlockRuns.set(displayName, run);
+		const superseded = () => this.unlockRuns.get(displayName) !== run;
+
+		this.brightnessCache.set(displayName, UNLOCK_BRIGHTNESS);
+		// The display is no longer blacked out, so drop any restore point from before the lock.
+		await action.setSettings({ displayName });
+		if (superseded()) return;
+		await this.applyFeedback(action, displayName, UNLOCK_BRIGHTNESS);
+
+		for (const wait of UNLOCK_WRITE_DELAYS_MS) {
+			await delay(wait);
+			if (superseded()) return;
+			this.queueWrite(displayName, UNLOCK_BRIGHTNESS);
 		}
 
+		// Show what the display really ended up at, or ERR if Lunar can't reach it.
+		await delay(UNLOCK_VERIFY_DELAY_MS);
+		if (superseded()) return;
+		const raw = await this.queryBrightness(displayName);
+		if (superseded()) return;
+		this.unlockRuns.delete(displayName);
+
+		streamDeck.logger.info(`After unlock, "${displayName}" is at ${raw ?? "unknown"}% (set to ${UNLOCK_BRIGHTNESS}%)`);
 		const brightness = raw === undefined ? undefined : round10(raw);
 		if (brightness === undefined) {
 			this.brightnessCache.delete(displayName);
 		} else {
 			this.brightnessCache.set(displayName, brightness);
 		}
-
 		await this.applyFeedback(action, displayName, brightness);
 	}
 
