@@ -12,7 +12,8 @@ A Stream Deck+ plugin that puts per-monitor brightness control on the 4 rotary d
 When the Mac is unlocked or wakes, every monitor with a visible dial is set to 30%. Lunar can
 otherwise bring the Studio Display back at 0%, because it samples the brightness before the backlight
 is up and then re-applies that sample for several seconds. The plugin repeats its own write for about
-20 seconds to outlast that, and stops as soon as you turn or press the dial.
+20 seconds to outlast that, then shows the brightness the monitor ended up at. If you turn or press
+the dial in that time, it repeats the brightness you chose instead of 30%.
 
 ## Requirements
 
